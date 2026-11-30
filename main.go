@@ -535,7 +535,7 @@ func run(ctx context.Context) error {
 	if e.username == "" || e.password == "" || err != nil {
 		return errors.New("set SOLAREDGE_USERNAME, SOLAREDGE_PASSWORD and a numeric SOLAREDGE_SITE_ID")
 	}
-	interval, err := time.ParseDuration(cmp.Or(os.Getenv("SOLAREDGE_INTERVAL"), "5m"))
+	interval, err := time.ParseDuration(cmp.Or(os.Getenv("SOLAREDGE_INTERVAL"), "15m"))
 	if err != nil || interval < time.Minute {
 		return errors.New("SOLAREDGE_INTERVAL must be a duration of at least 1m")
 	}

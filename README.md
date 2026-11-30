@@ -16,7 +16,7 @@ corporate sign-in are not supported.
 | `SOLAREDGE_PASSWORD` | required | Portal password |
 | `SOLAREDGE_SITE_ID` | required | Number after `siteId=` in the portal URL |
 | `SOLAREDGE_LISTEN` | `:9877` | Listen address |
-| `SOLAREDGE_INTERVAL` | `5m` | Time between polls, at least `1m` |
+| `SOLAREDGE_INTERVAL` | `15m` | Time between polls, at least `1m` |
 | `SOLAREDGE_STALE_AFTER` | `30m` | Age after which momentary values are reported as 0 |
 
 ## Running

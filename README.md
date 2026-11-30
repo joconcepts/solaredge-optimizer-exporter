@@ -50,7 +50,8 @@ scrape_configs:
 - Polling runs in the background. Scrapes return the latest poll and never
   cause requests to SolarEdge. The page is empty until the first poll is done.
 - The session is reused. On a 401 or 403 the exporter logs in again and retries
-  once. After any other failure, the next poll starts with a new login.
+  once. A 429 keeps the session. After any other failure, the next poll starts
+  with a new login.
 - Failed polls double the delay up to one hour. `solaredge_up` is 0 and all
   site data is left out until a poll succeeds.
 - SolarEdge keeps returning the last reading, e.g. at night. Outdated momentary

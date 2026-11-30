@@ -43,6 +43,9 @@ var csrfRe = regexp.MustCompile(`<input[^>]*name="csrf"[^>]*value="([^"]+)"`)
 // errUnauthorized reports a missing or expired session.
 var errUnauthorized = errors.New("unauthorized")
 
+// errRateLimited reports a 429. The session is still valid then.
+var errRateLimited = errors.New("rate limited")
+
 type node struct {
 	Type       string `json:"type"`
 	Name       string `json:"name"`
@@ -121,6 +124,9 @@ func (c *client) api(ctx context.Context, method, path string, in, out any) erro
 	}
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		return fmt.Errorf("%s %s: %s: %w", method, path, resp.Status, errUnauthorized)
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return fmt.Errorf("%s %s: %s: %w", method, path, resp.Status, errRateLimited)
 	}
 	if resp.StatusCode/100 != 2 {
 		return fmt.Errorf("%s %s: %s", method, path, resp.Status)
@@ -475,8 +481,11 @@ func (e *exporter) poll(ctx context.Context) error {
 	m, err := e.scrape(ctx)
 	up := 1.0
 	if err != nil {
-		// An expired session may show up as something else than a 401.
-		e.loggedIn = false
+		// An expired session may show up as something else than a 401. Not as a
+		// 429 though, and logging in again would only add to the rate limit.
+		if !errors.Is(err, errRateLimited) {
+			e.loggedIn = false
+		}
 		m, up = &metrics{}, 0
 	} else {
 		e.lastSuccess = time.Now()

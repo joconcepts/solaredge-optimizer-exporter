@@ -18,7 +18,7 @@ func TestScrape(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 	var challenge, session string
-	logins, broken := 0, false
+	logins, broken, limited := 0, false, false
 
 	mux.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
 		challenge = r.URL.Query().Get("code_challenge")
@@ -53,6 +53,10 @@ func TestScrape(t *testing.T) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			if c, err := r.Cookie("session"); err != nil || c.Value != session {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			if limited {
+				http.Error(w, "slow down", http.StatusTooManyRequests)
 				return
 			}
 			if broken {
@@ -148,6 +152,13 @@ func TestScrape(t *testing.T) {
 	session = "expired"
 	poll(2) // logged in again
 
+	limited = true
+	if err := e.poll(t.Context()); err == nil {
+		t.Fatal("rate limit accepted")
+	}
+	limited = false
+	poll(2) // session is kept after a 429
+
 	broken = true
 	if err := e.poll(t.Context()); err == nil {
 		t.Fatal("broken server accepted")
@@ -156,5 +167,5 @@ func TestScrape(t *testing.T) {
 		t.Errorf("unexpected page after failure:\n%s", p)
 	}
 	broken = false
-	poll(3)
+	poll(3) // logged in again after other failures
 }

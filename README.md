@@ -49,6 +49,9 @@ scrape_configs:
 
 - Polling runs in the background. Scrapes return the latest poll and never
   cause requests to SolarEdge. The page is empty until the first poll is done.
+- A poll makes 2 requests: optimizer data, and energy per inverter. The
+  layout and site info are fetched again once a day; restart to pick up layout
+  changes sooner.
 - The session is reused. On a 401 or 403 the exporter logs in again and retries
   once. A 429 keeps the session. After any other failure, the next poll starts
   with a new login.
@@ -78,7 +81,6 @@ All metrics are gauges. "Today" is the day in the site's time zone.
 | `solaredge_optimizer_voltage_volts` | Optimizer voltage at the last measurement, 0 if outdated. |
 | `solaredge_optimizer_module_voltage_volts` | Module voltage at the last measurement, 0 if outdated. |
 | `solaredge_optimizer_last_telemetry_energy_watthours` | Energy of the last telemetry, 0 if outdated. |
-| `solaredge_site_energy_today_watthours` | Energy produced by the site today. |
 | `solaredge_inverter_energy_today_watthours` | Energy produced by the inverter today. |
 | `solaredge_string_energy_today_watthours` | Energy produced by the string today. |
 | `solaredge_optimizer_energy_today_watthours` | Energy produced by the optimizer today. |

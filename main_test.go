@@ -19,6 +19,9 @@ func TestScrape(t *testing.T) {
 	defer srv.Close()
 	var challenge, session string
 	logins, broken, limited := 0, false, false
+	hits := map[string]int{}
+	now = func() time.Time { return time.Date(2026, 11, 24, 19, 39, 31, 389468296, time.UTC) }
+	defer func() { now = time.Now }()
 
 	mux.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
 		challenge = r.URL.Query().Get("code_challenge")
@@ -51,6 +54,7 @@ func TestScrape(t *testing.T) {
 	})
 	serve := func(pattern, body string) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			hits[pattern]++
 			if c, err := r.Cookie("session"); err != nil || c.Value != session {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
@@ -74,7 +78,6 @@ func TestScrape(t *testing.T) {
 		"D":{"current_A":1,"power_W":2},
 		"E":{"lastMeasurement":"2026-11-24T19:09:31.389468296Z","power_W":3}}}`)
 	serve("GET /services/layout/information/site/1", `{"peakPower":18.245,"siteTime":"2026-11-24T20:39:31.389468296+01:00"}`)
-	serve("GET /services/layout/energy/site/1", `{"energy":5916}`)
 	mux.HandleFunc("GET /services/layout/energy/site/1/by-inverter", func(w http.ResponseWriter, r *http.Request) {
 		if q := r.URL.Query(); q.Get("start-date") != "2026-11-24" || q.Get("inverter-serials") != "INV" {
 			http.Error(w, "bad", http.StatusBadRequest)
@@ -133,7 +136,6 @@ func TestScrape(t *testing.T) {
 		"solaredge_optimizer_max_temperature_celsius" + a + "} 4\n",
 		"solaredge_module_info" + a + `,module="1",manufacturer="He\"ck",model="",orientation=""} 1` + "\n",
 		`solaredge_string_energy_today_watthours{site="1",inverter="INV",string="String 1.1"} 2146.25` + "\n",
-		`solaredge_site_energy_today_watthours{site="1"} 5916` + "\n",
 		`solaredge_site_peak_power_watts{site="1"} 18245` + "\n",
 		"solaredge_up 1\n",
 	} {
@@ -148,7 +150,10 @@ func TestScrape(t *testing.T) {
 		t.Errorf("got %d module_info headers", n)
 	}
 
-	poll(1) // session is reused
+	poll(1) // session and layout are reused
+	if n := hits["GET /services/layout/logical/generic/v2/site/1"] + hits["GET /services/layout/information/site/1"]; n != 2 {
+		t.Errorf("layout fetched %d times, want once", n/2)
+	}
 	session = "expired"
 	poll(2) // logged in again
 

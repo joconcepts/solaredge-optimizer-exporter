@@ -199,29 +199,45 @@ func (c *client) login(ctx context.Context, username, password string) error {
 	return c.api(ctx, http.MethodPost, "/services/auth/token?legacy=false", jsontext.Value(tokens), nil)
 }
 
-// collect fetches everything the layout view shows. Values are pointers
-// so that missing data is left out rather than reported as zero. SolarEdge keeps
-// returning the last reading, so live values older than staleAfter are zeroed.
-func (c *client) collect(ctx context.Context, site int, staleAfter time.Duration) (*metrics, error) {
-	const base = "/services/layout"
-	m := &metrics{}
-	siteLabel := strconv.Itoa(site)
+const base = "/services/layout"
 
-	var siteInfo struct {
+// now is replaced in tests.
+var now = time.Now
+
+// siteLayout is the data that rarely changes, fetched once a day to stay below
+// SolarEdge's rate limit.
+type siteLayout struct {
+	fetched   time.Time
+	zone      *time.Location
+	peakPower *float64
+	Site      node `json:"siteStructure"`
+}
+
+func (c *client) layout(ctx context.Context, site int) (*siteLayout, error) {
+	var info struct {
 		Time      time.Time `json:"siteTime"`
 		PeakPower *float64  `json:"peakPower"`
 	}
-	if err := c.api(ctx, http.MethodGet, fmt.Sprintf("%s/information/site/%d", base, site), nil, &siteInfo); err != nil {
+	if err := c.api(ctx, http.MethodGet, fmt.Sprintf("%s/information/site/%d", base, site), nil, &info); err != nil {
 		return nil, err
 	}
-	m.add("site_peak_power_watts", "Installed DC peak power.", scale(siteInfo.PeakPower, 1000), "site", siteLabel)
+	layout := &siteLayout{fetched: now(), zone: info.Time.Location(), peakPower: info.PeakPower}
+	if err := c.api(ctx, http.MethodGet, fmt.Sprintf("%s/logical/generic/v2/site/%d?include-optimizers=true", base, site), nil, layout); err != nil {
+		return nil, err
+	}
+	return layout, nil
+}
 
-	var layout struct {
-		Site node `json:"siteStructure"`
-	}
-	if err := c.api(ctx, http.MethodGet, fmt.Sprintf("%s/logical/generic/v2/site/%d?include-optimizers=true", base, site), nil, &layout); err != nil {
-		return nil, err
-	}
+// collect fetches the optimizer data of the layout view. Values are pointers
+// so that missing data is left out rather than reported as zero. SolarEdge keeps
+// returning the last reading, so live values older than staleAfter are zeroed.
+func (c *client) collect(ctx context.Context, site int, layout *siteLayout, staleAfter time.Duration) (*metrics, error) {
+	m := &metrics{}
+	siteLabel := strconv.Itoa(site)
+	m.add("site_peak_power_watts", "Installed DC peak power.", scale(layout.peakPower, 1000), "site", siteLabel)
+	// ponytail: the site's UTC offset from the last layout fetch, so "today" can
+	// be off by an hour around midnight for up to a day after a DST change.
+	siteTime := now().In(layout.zone)
 	var serials, inverters []string
 	labels := map[string][]string{} // per optimizer
 	stringNames := map[string]map[int]string{}
@@ -298,7 +314,7 @@ func (c *client) collect(ctx context.Context, site int, staleAfter time.Duration
 		}
 		factor := 0.0
 		if d.LastMeasurement != nil {
-			if siteInfo.Time.Sub(*d.LastMeasurement) <= staleAfter {
+			if siteTime.Sub(*d.LastMeasurement) <= staleAfter {
 				factor = 1
 			}
 			m.add("optimizer_last_measurement_timestamp_seconds", "Time of the last measurement, also when it is outdated.", new(float64(d.LastMeasurement.Unix())), l...)
@@ -311,14 +327,7 @@ func (c *client) collect(ctx context.Context, site int, staleAfter time.Duration
 	}
 
 	// "Today" is a day in the site's time zone, not ours.
-	today := siteInfo.Time.Format(time.DateOnly)
-	var siteEnergy struct {
-		Energy *float64 `json:"energy"`
-	}
-	if err := c.api(ctx, http.MethodGet, fmt.Sprintf("%s/energy/site/%d?start-date=%s&end-date=%[3]s", base, site, today), nil, &siteEnergy); err != nil {
-		return nil, err
-	}
-	m.add("site_energy_today_watthours", "Energy produced by the site today.", siteEnergy.Energy, "site", siteLabel)
+	today := siteTime.Format(time.DateOnly)
 	for _, inverter := range inverters {
 		var out struct {
 			Inverters []struct {
@@ -440,6 +449,7 @@ type exporter struct {
 	username, password string
 	site               int
 	staleAfter         time.Duration
+	layout             *siteLayout
 	loggedIn           bool
 	lastSuccess        time.Time
 	page               atomic.Pointer[string]
@@ -454,6 +464,18 @@ func (e *exporter) login(ctx context.Context) error {
 	return nil
 }
 
+// collect fetches the layout again once a day, then the optimizer data.
+func (e *exporter) collect(ctx context.Context) (*metrics, error) {
+	if e.layout == nil || now().Sub(e.layout.fetched) > 24*time.Hour {
+		layout, err := e.client.layout(ctx, e.site)
+		if err != nil {
+			return nil, err
+		}
+		e.layout = layout
+	}
+	return e.client.collect(ctx, e.site, e.layout, e.staleAfter)
+}
+
 // scrape reuses the session, and logs in again once if it has expired.
 func (e *exporter) scrape(ctx context.Context) (*metrics, error) {
 	fresh := !e.loggedIn
@@ -462,13 +484,13 @@ func (e *exporter) scrape(ctx context.Context) (*metrics, error) {
 			return nil, err
 		}
 	}
-	m, err := e.client.collect(ctx, e.site, e.staleAfter)
+	m, err := e.collect(ctx)
 	if errors.Is(err, errUnauthorized) && !fresh {
 		e.loggedIn = false
 		if err := e.login(ctx); err != nil {
 			return nil, err
 		}
-		m, err = e.client.collect(ctx, e.site, e.staleAfter)
+		m, err = e.collect(ctx)
 	}
 	return m, err
 }
